@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Magia con Gamboa: El Desafío Final</title>
+    <style>
+        :root { --gold: #c5a059; --blood: #8B0000; --iron: #2c2c2c; }
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; background: #0f0f0f; color: #e0d0c0; font-family: 'Times New Roman', serif; overflow: hidden; }
+        canvas { display: block; }
+        
+        #ui { position: absolute; top: 10px; width: 100%; display: flex; justify-content: space-around; font-size: 1.5rem; color: var(--gold); z-index: 5; pointer-events: none; }
+        #msg { position: absolute; top: 60px; width: 100%; text-align: center; font-size: 1.8rem; color: #fff; text-shadow: 2px 2px #000; pointer-events: none; }
+
+        #mem-check-btn { position: absolute; bottom: 50px; left: 50%; transform: translateX(-50%); display: none; padding: 15px 30px; background: var(--blood); color: white; border: 3px solid var(--gold); font-size: 1.5rem; cursor: pointer; z-index: 10; }
+
+        #calc-box { position: absolute; right: 20px; top: 15%; width: 280px; background: #1a1a1a; border: 5px solid var(--gold); padding: 10px; display: none; z-index: 10; border-radius: 10px; }
+        #calc-screen { width: 100%; height: 50px; background: #000; color: #0f0; font-size: 30px; text-align: right; margin-bottom: 10px; line-height: 50px; padding-right: 10px; border: 2px solid #555; }
+        .grid-calc { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+        .key { background: var(--iron); padding: 15px; text-align: center; border: 2px solid var(--gold); cursor: pointer; font-size: 18px; font-weight: bold; color: white; }
+        .key:active { background: var(--blood); }
+
+        .menu { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); text-align: center; border: 8px double var(--gold); padding: 50px; background: #1a1a1a; z-index: 20; }
+        button { background: var(--blood); color: white; padding: 20px 40px; font-size: 1.5rem; border: 2px solid var(--gold); cursor: pointer; }
+    </style>
+</head>
+<body>
+
+<div id="ui">
+    <div>Nivel: <span id="ui-level">1</span></div>
+    <div>Tiempo: <span id="ui-time">90</span>s</div>
+    <div>Puntos: <span id="ui-score">0</span></div>
+</div>
+<div id="msg">Iniciando...</div>
+
+<button id="mem-check-btn" onclick="checkMemory()">Verificar Patrón</button>
+
+<div id="calc-box">
+    <div id="calc-screen"></div>
+    <div class="grid-calc">
+        <button class="key" onclick="press('7')">7</button><button class="key" onclick="press('8')">8</button><button class="key" onclick="press('9')">9</button>
+        <button class="key" onclick="press('4')">4</button><button class="key" onclick="press('5')">5</button><button class="key" onclick="press('6')">6</button>
+        <button class="key" onclick="press('1')">1</button><button class="key" onclick="press('2')">2</button><button class="key" onclick="press('3')">3</button>
+        <button class="key" onclick="press('0')">0</button><button class="key" onclick="press('-')">-</button><button class="key" onclick="deleteChar()">DEL</button>
+        <button class="key" style="background:var(--blood); grid-column: span 3;" onclick="checkFire()">OK</button>
+    </div>
+</div>
+
+<div id="menu" class="menu">
+    <h1>Magia con Gamboa</h1>
+    <button onclick="startGame()">Comenzar el Ritual</button>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+let state = 'menu', level = 1, score = 0, time = 90, objects = [], calcInput = "", memPattern = [], userPattern = [];
+let targetOrder = [], currentTargetIdx = 0, snowflakes = [];
+
+let memRound = 0, fireRound = 0, memFailCount = 0;
+let currentCols = 2, currentRows = 2;
+
+function initSnow() { snowflakes = []; for(let i=0; i<100; i++) snowflakes.push({x: Math.random()*canvas.width, y: Math.random()*canvas.height, s: Math.random()*3+1, v: Math.random()+0.5}); }
+function updateSnow() { snowflakes.forEach(s => { s.y += s.v; if(s.y > canvas.height) s.y = -5; }); }
+function drawSnow() { ctx.fillStyle = 'white'; snowflakes.forEach(s => { ctx.beginPath(); ctx.arc(s.x, s.y, s.s, 0, Math.PI*2); ctx.fill(); }); }
+
+function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+window.addEventListener('resize', resize); resize();
+initSnow();
+
+function startGame() {
+    document.getElementById('menu').style.display = 'none';
+    initLevel();
+    setInterval(() => { if(time > 0 && state !== 'menu') { time--; document.getElementById('ui-time').innerText = time; } else if(time <= 0 && state !== 'menu') { alert("Fin del juego. Puntos: " + score); location.reload(); } }, 1000);
+    loop();
+}
+
+function initLevel() {
+    objects = [];
+    document.getElementById('ui-level').innerText = level;
+    document.getElementById('calc-box').style.display = (level % 3 === 0) ? 'block' : 'none';
+    document.getElementById('mem-check-btn').style.display = 'none';
+    
+    if (level % 3 === 1) { // Burbujas
+        state = 'math'; currentTargetIdx = 0;
+        document.getElementById('msg').innerText = "¡Revienta en orden creciente!";
+        for(let i=0; i<4+level; i++) {
+            objects.push({x: Math.random()*(canvas.width-100)+50, y: Math.random()*(canvas.height-100)+50, vx: (Math.random()-0.5)*4, vy: (Math.random()-0.5)*4, val: Math.floor(Math.random()*40)-20, r: 50});
+        }
+        targetOrder = objects.map(o => o.val).sort((a,b) => a-b);
+        document.getElementById('msg').innerText = "Orden: " + targetOrder.join(' < ');
+    } else if (level % 3 === 2) { // Memoria
+        state = 'memory';
+        memFailCount = 0;
+        if(memRound === 0) { currentCols = 2; currentRows = 2; }
+        else if(memRound === 1) { currentCols = 3; currentRows = 3; }
+        else { currentCols = 3; currentRows = 4; }
+        document.getElementById('msg').innerText = "Memoriza el patrón";
+        memPattern = Array(currentCols * currentRows).fill(0).map(() => Math.random() > 0.5 ? 1 : 0);
+        userPattern = Array(currentCols * currentRows).fill(0);
+        setTimeout(() => { state = 'memory_input'; document.getElementById('msg').innerText = "¡Dibuja el patrón!"; document.getElementById('mem-check-btn').style.display = 'block'; }, 3000);
+    } else { // Fuego
+        state = 'fire';
+        document.getElementById('msg').innerText = "¡Destruye las 3 esferas de fuego!";
+        let min = (fireRound === 0) ? 0 : (fireRound === 1 ? 10 : 100);
+        let range = (fireRound === 0) ? 9 : (fireRound === 1 ? 89 : 899);
+        for(let i=0; i<3; i++) {
+            let num1 = Math.floor(Math.random()*(range+1)) + min, num2 = Math.floor(Math.random()*(range+1)) + min;
+            let op = Math.random() > 0.5 ? '+' : '-';
+            // Ahora tienen vx para moverse y rebotar
+            objects.push({x: Math.random()*(canvas.width-150)+50, y: Math.random()*(canvas.height-150)+75, vx: (Math.random()-0.5)*2, vy: (Math.random()-0.5)*2, res: (op === '+') ? (num1 + num2) : (num1 - num2), op: `${num1}${op}${num2}`, r: 60});
+        }
+        fireRound++;
+    }
+}
+
+// Función para colisionar con la calculadora
+function checkCalcCollision(o) {
+    const calc = document.getElementById('calc-box');
+    if (calc.style.display !== 'block') return false;
+    const rect = calc.getBoundingClientRect();
+    if (o.x + o.r > rect.left && o.x - o.r < rect.right && o.y + o.r > rect.top && o.y - o.r < rect.bottom) {
+        // Rebote simple: invertir velocidad
+        o.vx *= -1; o.vy *= -1;
+        // Empujar fuera
+        if (o.x < rect.left) o.x -= 10; else o.x += 10;
+        return true;
+    }
+    return false;
+}
+
+function loop() {
+    ctx.fillStyle = '#0f0f0f'; ctx.fillRect(0,0, canvas.width, canvas.height);
+    updateSnow(); drawSnow();
+    
+    // 1. Resolver Física: Mover y detectar choques
+    for(let i=0; i<objects.length; i++) {
+        let o = objects[i];
+        o.x += o.vx; o.y += o.vy;
+        
+        // Bordes
+        if(o.x < o.r || o.x > canvas.width-o.r) o.vx *= -1;
+        if(o.y < o.r || o.y > canvas.height-o.r) o.vy *= -1;
+        
+        // Calculadora
+        checkCalcCollision(o);
+        
+        // Colisión entre objetos
+        for(let j=i+1; j<objects.length; j++) {
+            let o2 = objects[j];
+            let dist = Math.hypot(o.x - o2.x, o.y - o2.y);
+            if(dist < o.r + o2.r) {
+                o.vx *= -1; o.vy *= -1;
+                o2.vx *= -1; o2.vy *= -1;
+            }
+        }
+    }
+
+    // 2. Dibujar
+    if(state === 'math') {
+        objects.forEach(o => {
+            ctx.fillStyle = '#333'; ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, Math.PI*2); ctx.fill();
+            ctx.strokeStyle = '#c5a059'; ctx.stroke();
+            ctx.fillStyle = 'white'; ctx.textAlign = 'center'; ctx.font = "bold 40px Arial";
+            ctx.fillText(o.val, o.x, o.y+15);
+        });
+    } else if(state === 'fire') {
+        objects.forEach(o => { 
+            ctx.fillStyle = '#8B0000'; ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, Math.PI*2); ctx.fill(); 
+            ctx.fillStyle='white'; ctx.font = "25px Arial"; ctx.fillText(o.op, o.x, o.y+10); 
+        });
+    } else if(state === 'memory' || state === 'memory_input') {
+        // ... (Tu lógica de memoria se mantiene igual)
+        let size = 300; let cellW = size / currentCols; let cellH = size / currentRows;
+        for(let i=0; i<currentCols * currentRows; i++) {
+            let x = canvas.width/2 - size/2 + (i%currentCols)*cellW;
+            let y = canvas.height/2 - size/2 + Math.floor(i/currentCols)*cellH;
+            ctx.strokeStyle = '#c5a059'; ctx.strokeRect(x, y, cellW, cellH);
+            let active = (state === 'memory') ? memPattern[i] : userPattern[i];
+            if(active) { ctx.fillStyle = '#FFD700'; ctx.fillRect(x+5, y+5, cellW-10, cellH-10); }
+        }
+    }
+    requestAnimationFrame(loop);
+}
+
+// Funciones de control se mantienen igual...
+function checkMemory() { if(JSON.stringify(userPattern) === JSON.stringify(memPattern)) { memRound++; level++; initLevel(); } else { memFailCount++; if(memFailCount === 1) { time = Math.max(0, time - 7); document.getElementById('ui-time').innerText = time; alert("Patrón incorrecto (-7s). ¡Intenta de nuevo!"); } else { time = Math.max(0, time - 3); document.getElementById('ui-time').innerText = time; alert("Patrón incorrecto de nuevo (-3s). Pasando al siguiente nivel..."); memRound++; level++; initLevel(); } } }
+function press(c) { calcInput += c; document.getElementById('calc-screen').innerText = calcInput; }
+function deleteChar() { calcInput = calcInput.slice(0, -1); document.getElementById('calc-screen').innerText = calcInput; }
+function checkFire() { let found = false; let inputVal = parseInt(calcInput); for (let i = 0; i < objects.length; i++) { if (objects[i].res === inputVal) { score += 100; document.getElementById('ui-score').innerText = score; objects.splice(i, 1); found = true; break; } } if (found) { calcInput = ""; document.getElementById('calc-screen').innerText = ""; if(objects.length === 0) { level++; initLevel(); } } else { time = Math.max(0, time - 7); document.getElementById('ui-time').innerText = time; calcInput = ""; document.getElementById('calc-screen').innerText = ""; } }
+
+canvas.addEventListener('click', (e) => {
+    if(state === 'math') {
+        objects.forEach((o, i) => { if(Math.hypot(e.clientX-o.x, e.clientY-o.y) < o.r) { if(o.val === targetOrder[currentTargetIdx]) { objects.splice(i,1); currentTargetIdx++; score += 50; document.getElementById('ui-score').innerText = score; if(objects.length==0) { level++; initLevel(); } } else { time = Math.max(0, time - 7); document.getElementById('ui-time').innerText = time; } } });
+    } else if(state === 'memory_input') {
+        let size = 300; let x = e.clientX - (canvas.width/2 - size/2), y = e.clientY - (canvas.height/2 - size/2);
+        if(x > 0 && x < size && y > 0 && y < size) {
+            let col = Math.floor(x / (size/currentCols)); let row = Math.floor(y / (size/currentRows));
+            let idx = row * currentCols + col; userPattern[idx] = userPattern[idx] ? 0 : 1;
+        }
+    }
+});
+</script>
+</body>
+</html>
